@@ -57,7 +57,7 @@ class ScreenShareService : Service() {
     private val wsClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(15, TimeUnit.SECONDS)
         .build()
 
     @Volatile
@@ -122,7 +122,7 @@ class ScreenShareService : Service() {
                 initializeProjectionAndConnect(resultCode, resultData, serverUrl, quality, standby)
             }
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     private fun buildNotification(title: String, body: String): Notification {
@@ -206,7 +206,7 @@ class ScreenShareService : Service() {
         try {
             val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NotificationScraper::ScreenShareWakeLock")
-                .apply { acquire(6 * 60 * 60 * 1000L) }
+                .apply { acquire() }
         } catch (_: Throwable) {}
 
         val (maxEdge, q, fps) = when (quality.uppercase()) {
