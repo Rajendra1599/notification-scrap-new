@@ -1,5 +1,6 @@
 const express = require('express');
 const http = require('http');
+const crypto = require('crypto');
 const { Server } = require('socket.io');
 const { WebSocketServer } = require('ws');
 const cors = require('cors');
@@ -22,6 +23,40 @@ const wss = new WebSocketServer({
 
 const PORT = process.env.PORT || 3000;
 const MAX_ITEMS = 500;
+const DASHBOARD_PASSWORD = String(process.env.DASHBOARD_PASSWORD || '9090');
+const AUTH_COOKIE_NAME = 'ns_auth';
+const AUTH_TOKEN = crypto
+  .createHmac('sha256', process.env.AUTH_SECRET || `ns_salt_${DASHBOARD_PASSWORD}`)
+  .update(`dashboard:${DASHBOARD_PASSWORD}`)
+  .digest('hex');
+
+function parseCookies(cookieHeader) {
+  const cookies = {};
+  if (!cookieHeader) return cookies;
+  cookieHeader.split(';').forEach((part) => {
+    const idx = part.indexOf('=');
+    if (idx > 0) {
+      const key = part.slice(0, idx).trim();
+      const val = decodeURIComponent(part.slice(idx + 1).trim());
+      cookies[key] = val;
+    }
+  });
+  return cookies;
+}
+
+function isRequestAuthenticated(req) {
+  const cookies = parseCookies(req.headers.cookie);
+  if (cookies[AUTH_COOKIE_NAME] === AUTH_TOKEN) return true;
+  if (req.headers['x-dashboard-password'] === DASHBOARD_PASSWORD) return true;
+  return false;
+}
+
+function requireDashboardAuth(req, res, next) {
+  if (isRequestAuthenticated(req)) {
+    return next();
+  }
+  return res.status(401).json({ ok: false, error: 'Unauthorized' });
+}
 
 app.use(cors());
 app.use(express.json({ limit: '2mb' }));
@@ -213,7 +248,34 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.get('/api/notifications', (req, res) => {
+app.get('/api/auth/status', (req, res) => {
+  res.json({
+    ok: true,
+    authenticated: isRequestAuthenticated(req)
+  });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const password = String((req.body && req.body.password) || '');
+  if (password !== DASHBOARD_PASSWORD) {
+    return res.status(401).json({ ok: false, error: 'Incorrect password' });
+  }
+  res.setHeader(
+    'Set-Cookie',
+    `${AUTH_COOKIE_NAME}=${encodeURIComponent(AUTH_TOKEN)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`
+  );
+  return res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  res.setHeader(
+    'Set-Cookie',
+    `${AUTH_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
+  );
+  return res.json({ ok: true });
+});
+
+app.get('/api/notifications', requireDashboardAuth, (req, res) => {
   const whatsappOnly = req.query.whatsappOnly === 'true';
   const search = (req.query.search || '').toString().trim().toLowerCase();
 
@@ -302,17 +364,26 @@ app.post('/api/notifications', (req, res) => {
   });
 });
 
-app.delete('/api/notifications', (req, res) => {
+app.delete('/api/notifications', requireDashboardAuth, (req, res) => {
   notifications.length = 0;
   io.emit('cleared');
   res.json({ ok: true, message: 'All notifications cleared' });
 });
 
-app.get('/api/screen/status', (req, res) => {
+app.get('/api/screen/status', requireDashboardAuth, (req, res) => {
   res.json({
     ok: true,
     ...getPublicScreenStatus()
   });
+});
+
+io.use((socket, next) => {
+  const cookies = parseCookies(socket.handshake.headers.cookie);
+  const authPassword = socket.handshake.auth && socket.handshake.auth.password;
+  if (cookies[AUTH_COOKIE_NAME] === AUTH_TOKEN || authPassword === DASHBOARD_PASSWORD) {
+    return next();
+  }
+  return next(new Error('Unauthorized'));
 });
 
 io.on('connection', (socket) => {
