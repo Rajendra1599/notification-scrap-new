@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.notifscraper.app.MainActivity
 import com.notifscraper.app.R
@@ -48,6 +49,10 @@ class ScreenShareService : Service() {
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
     private var webSocket: WebSocket? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var currentServerUrl: String = ""
+    private var resumeStreamOnReconnect: Boolean = false
+    private var reconnectScheduled: Boolean = false
 
     private val wsClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -76,7 +81,10 @@ class ScreenShareService : Service() {
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            stopScreenSharing("System stopped screen capture")
+            if (!isStopping) {
+                _lastError.value = "Android system stopped screen capture (select 'Entire screen' & disable battery optimization)"
+                stopScreenSharing("System stopped screen capture")
+            }
         }
     }
 
@@ -187,10 +195,19 @@ class ScreenShareService : Service() {
         standby: Boolean
     ) {
         isStopping = false
+        currentServerUrl = serverUrl
+        resumeStreamOnReconnect = !standby
+        reconnectScheduled = false
         _lastError.value = null
         _framesSent.value = 0L
         _currentFps.value = 0
         _connectionState.value = "Connecting..."
+
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NotificationScraper::ScreenShareWakeLock")
+                .apply { acquire(6 * 60 * 60 * 1000L) }
+        } catch (_: Throwable) {}
 
         val (maxEdge, q, fps) = when (quality.uppercase()) {
             "LOW" -> Triple(640, 55, 8)
@@ -311,6 +328,7 @@ class ScreenShareService : Service() {
         )
 
         isCapturing = true
+        resumeStreamOnReconnect = true
         _isSharing.value = true
         _startedAtMs.value = System.currentTimeMillis()
         _connectionState.value = "Live"
@@ -365,7 +383,9 @@ class ScreenShareService : Service() {
         webSocket = wsClient.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 isWsOpen = true
+                reconnectScheduled = false
                 _isStandby.value = true
+                _lastError.value = null
                 val meta = JSONObject().apply {
                     put("type", "meta")
                     put("width", captureWidth)
@@ -375,7 +395,7 @@ class ScreenShareService : Service() {
                 }
                 webSocket.send(meta.toString())
 
-                if (standby) {
+                if (standby && !resumeStreamOnReconnect) {
                     _isSharing.value = false
                     _connectionState.value = "Standby (Ready for Web)"
                 } else {
@@ -387,8 +407,14 @@ class ScreenShareService : Service() {
                 try {
                     val obj = JSONObject(text)
                     when (obj.optString("type")) {
-                        "start_stream" -> captureHandler?.post { beginCapture() }
-                        "pause_stream" -> captureHandler?.post { pauseCapture() }
+                        "start_stream" -> {
+                            resumeStreamOnReconnect = true
+                            captureHandler?.post { beginCapture() }
+                        }
+                        "pause_stream" -> {
+                            resumeStreamOnReconnect = false
+                            captureHandler?.post { pauseCapture() }
+                        }
                         "stop_share" -> stopScreenSharing("Stopped from web dashboard")
                     }
                 } catch (_: Throwable) {}
@@ -399,18 +425,35 @@ class ScreenShareService : Service() {
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 isWsOpen = false
                 if (!isStopping) {
-                    stopScreenSharing("Server closed connection")
+                    scheduleReconnect("Server closed connection, reconnecting...")
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 isWsOpen = false
                 if (!isStopping) {
-                    _lastError.value = t.message ?: "WebSocket connection failed"
-                    stopScreenSharing("Connection failed")
+                    scheduleReconnect("Connection lost (${t.message ?: "network"}), reconnecting...")
                 }
             }
         })
+    }
+
+    private fun scheduleReconnect(reason: String) {
+        if (isStopping || reconnectScheduled) return
+        reconnectScheduled = true
+        captureHandler?.post {
+            if (isCapturing) {
+                pauseCapture()
+            }
+            _connectionState.value = "Reconnecting..."
+            _lastError.value = reason
+        }
+        captureHandler?.postDelayed({
+            reconnectScheduled = false
+            if (!isStopping && currentServerUrl.isNotBlank()) {
+                connectWebSocket(currentServerUrl, standby = !resumeStreamOnReconnect)
+            }
+        }, 3000L)
     }
 
     private fun stopScreenSharing(reason: String) {
@@ -436,6 +479,11 @@ class ScreenShareService : Service() {
         } catch (_: Throwable) {}
         captureThread = null
         captureHandler = null
+
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Throwable) {}
+        wakeLock = null
 
         _isStandby.value = false
         _isSharing.value = false
