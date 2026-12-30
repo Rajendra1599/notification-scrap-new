@@ -70,15 +70,36 @@ app.post('/api/notifications', (req, res) => {
     return res.json({ ok: true, message: 'Pong from Notification Scraper Web!' });
   }
 
+  const incomingTitle = (body.title || '(No Title)').trim();
+  const incomingText = (body.text || '').trim();
+  const incomingBigText = body.bigText ? String(body.bigText).trim() : null;
+  const incomingPkg = body.packageName || 'unknown';
+  const incomingPostTime = Number(body.postTime) || Date.now();
+
+  // Deduplicate identical notifications arriving within 5 seconds (e.g. WhatsApp summary + individual alert)
+  const now = Date.now();
+  const isDuplicate = notifications.slice(0, 20).some((existing) => {
+    const withinWindow = Math.abs(now - existing.receivedAt) < 5000;
+    const sameContent =
+      existing.packageName === incomingPkg &&
+      existing.title === incomingTitle &&
+      (existing.text === incomingText || (incomingBigText && existing.bigText === incomingBigText));
+    return withinWindow && sameContent;
+  });
+
+  if (isDuplicate) {
+    return res.status(200).json({ ok: true, deduplicated: true });
+  }
+
   const entry = {
-    id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    id: `${now}_${Math.random().toString(36).slice(2, 8)}`,
     notificationKey: body.notificationKey || '',
     sbnId: body.sbnId ?? 0,
-    packageName: body.packageName || 'unknown',
-    appName: body.appName || body.packageName || 'Unknown App',
-    title: body.title || '(No Title)',
-    text: body.text || '',
-    bigText: body.bigText || null,
+    packageName: incomingPkg,
+    appName: body.appName || incomingPkg || 'Unknown App',
+    title: incomingTitle,
+    text: incomingText,
+    bigText: incomingBigText,
     subText: body.subText || null,
     summaryText: body.summaryText || null,
     category: body.category || null,
@@ -86,9 +107,9 @@ app.post('/api/notifications', (req, res) => {
     groupKey: body.groupKey || null,
     isOngoing: Boolean(body.isOngoing),
     isClearable: body.isClearable !== undefined ? Boolean(body.isClearable) : true,
-    postTime: Number(body.postTime) || Date.now(),
-    receivedAt: Date.now(),
-    isWhatsApp: isWhatsAppPackage(body.packageName || ''),
+    postTime: incomingPostTime,
+    receivedAt: now,
+    isWhatsApp: isWhatsAppPackage(incomingPkg),
     extras: body.extras || {}
   };
 

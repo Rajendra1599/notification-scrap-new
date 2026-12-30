@@ -57,6 +57,8 @@ class NotificationScraperService : NotificationListenerService() {
         if (prefs.ignoreOngoing && sbn.isOngoing) return
 
         val notification = sbn.notification ?: return
+        // Skip Android group summary notifications (prevents WhatsApp/messaging apps from firing twice)
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
         val extras = notification.extras ?: Bundle()
 
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)
@@ -108,7 +110,7 @@ class NotificationScraperService : NotificationListenerService() {
                 if (latest != null &&
                     latest.title == entity.title &&
                     latest.text == entity.text &&
-                    (entity.postTime - latest.postTime) < 2500L
+                    kotlin.math.abs(entity.postTime - latest.postTime) < 5000L
                 ) {
                     return@launch
                 }
