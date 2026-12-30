@@ -14,6 +14,7 @@ import com.notifscraper.app.data.local.ScrapedNotificationEntity
 import com.notifscraper.app.data.remote.WebhookForwarder
 import com.notifscraper.app.service.NotificationPermissionHelper
 import com.notifscraper.app.service.NotificationScraperService
+import com.notifscraper.app.service.ScreenShareService
 import com.notifscraper.app.service.TestNotificationHelper
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -57,6 +58,18 @@ class ScraperViewModel(application: Application) : AndroidViewModel(application)
 
     private val _blockedPackages = MutableStateFlow(prefs.blockedPackages)
     val blockedPackages: StateFlow<Set<String>> = _blockedPackages.asStateFlow()
+
+    private val _screenShareQuality = MutableStateFlow(prefs.screenShareQuality)
+    val screenShareQuality: StateFlow<String> = _screenShareQuality.asStateFlow()
+
+    val isScreenStandby: StateFlow<Boolean> = ScreenShareService.isStandby
+    val isScreenSharing: StateFlow<Boolean> = ScreenShareService.isSharing
+    val screenConnectionState: StateFlow<String> = ScreenShareService.connectionState
+    val screenCurrentFps: StateFlow<Int> = ScreenShareService.currentFps
+    val screenResolution: StateFlow<String> = ScreenShareService.resolutionText
+    val screenFramesSent: StateFlow<Long> = ScreenShareService.framesSent
+    val screenStartedAtMs: StateFlow<Long> = ScreenShareService.startedAtMs
+    val screenLastError: StateFlow<String?> = ScreenShareService.lastError
 
     private val _listenerPermissionGranted = MutableStateFlow(
         NotificationPermissionHelper.isNotificationListenerEnabled(app)
@@ -245,6 +258,41 @@ class ScraperViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearBanner() {
         _statusBanner.value = null
+    }
+
+    fun showBanner(message: String) {
+        _statusBanner.value = message
+    }
+
+    fun setScreenShareQuality(quality: String) {
+        prefs.screenShareQuality = quality
+        _screenShareQuality.value = quality
+    }
+
+    fun startScreenShare(resultCode: Int, data: android.content.Intent, standbyMode: Boolean = false) {
+        val url = WebhookForwarder.normalizeBaseUrl(_webhookUrl.value)
+        if (url.isBlank()) {
+            _statusBanner.value = "Please enter your Dashboard Server URL first"
+            return
+        }
+        ScreenShareService.start(
+            context = app,
+            resultCode = resultCode,
+            data = data,
+            serverUrl = url,
+            quality = _screenShareQuality.value,
+            standbyMode = standbyMode
+        )
+        _statusBanner.value = if (standbyMode) {
+            "Remote screen standby enabled — ready for website!"
+        } else {
+            "Starting live screen share..."
+        }
+    }
+
+    fun stopScreenShare() {
+        ScreenShareService.stop(app)
+        _statusBanner.value = "Screen sharing stopped"
     }
 
     enum class ExportFormat { JSON, CSV }

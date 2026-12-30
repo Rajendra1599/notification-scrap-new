@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Notification Scraper — Live Dashboard</title>
+  <title>Notification Scraper — Live Meet & Feed</title>
   <script src="/socket.io/socket.io.js"></script>
   <style>
     :root {
@@ -16,7 +16,10 @@
       --accent: #00a884;
       --accent-soft: rgba(0, 168, 132, 0.16);
       --blue: #53bdeb;
-      --danger: #f15c6d;
+      --meet-bg: #13161c;
+      --meet-bar: #1f232b;
+      --meet-blue: #8ab4f8;
+      --danger: #ea4335;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -24,17 +27,19 @@
       background: var(--bg);
       color: var(--text);
       min-height: 100vh;
+      display: flex;
+      flex-direction: column;
     }
     header {
       background: var(--surface);
       border-bottom: 1px solid var(--border);
-      padding: 14px 20px;
+      padding: 12px 20px;
       position: sticky;
       top: 0;
-      z-index: 10;
+      z-index: 20;
     }
     .header-inner {
-      max-width: 980px;
+      max-width: 1400px;
       margin: 0 auto;
       display: flex;
       flex-wrap: wrap;
@@ -45,11 +50,51 @@
     .brand {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
     }
     .brand h1 {
-      font-size: 1.15rem;
+      font-size: 1.12rem;
       font-weight: 700;
+    }
+    .view-switcher {
+      display: flex;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 3px;
+      gap: 4px;
+    }
+    .view-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 6px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.84rem;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .view-btn.active {
+      background: var(--card);
+      color: var(--text);
+    }
+    .live-indicator-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--danger);
+      display: none;
+      animation: pulse 1.4s infinite;
+    }
+    .live-indicator-dot.visible {
+      display: inline-block;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(1.25); }
     }
     .status-pill {
       display: inline-flex;
@@ -63,7 +108,7 @@
       color: var(--accent);
     }
     .status-pill.offline {
-      background: rgba(241, 92, 109, 0.15);
+      background: rgba(234, 67, 53, 0.15);
       color: var(--danger);
     }
     .dot {
@@ -73,15 +118,186 @@
       background: currentColor;
     }
     main {
-      max-width: 980px;
+      max-width: 1400px;
+      width: 100%;
       margin: 0 auto;
-      padding: 18px 16px 40px;
+      padding: 16px;
+      flex: 1;
+      display: flex;
+      gap: 16px;
+    }
+    main.layout-feed {
+      max-width: 980px;
+    }
+    .screen-pane {
+      flex: 1.65;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--meet-bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      overflow: hidden;
+      min-height: 540px;
+      position: relative;
+    }
+    .screen-pane.hidden, .feed-pane.hidden {
+      display: none;
+    }
+    .meet-topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      background: rgba(19, 22, 28, 0.9);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .meet-presenter-info {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .live-badge {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      background: rgba(234, 67, 53, 0.18);
+      color: #ff6b60;
+      border: 1px solid rgba(234, 67, 53, 0.4);
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .live-badge.active {
+      display: inline-flex;
+    }
+    .presenter-label {
+      font-size: 0.92rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .stream-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    .viewer-pill {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+    }
+    .meet-stage {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #090b0f;
+      position: relative;
+      overflow: hidden;
+      min-height: 380px;
+    }
+    #remoteScreenImg, #localPreviewVideo {
+      max-width: 100%;
+      max-height: 70vh;
+      object-fit: contain;
+      display: none;
+      border-radius: 6px;
+    }
+    #remoteScreenImg.visible, #localPreviewVideo.visible {
+      display: block;
+    }
+    .meet-empty {
+      text-align: center;
+      padding: 36px 24px;
+      max-width: 460px;
+    }
+    .meet-empty.hidden {
+      display: none;
+    }
+    .meet-empty-icon {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 16px;
+      border-radius: 50%;
+      background: rgba(138, 180, 248, 0.12);
+      color: var(--meet-blue);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.7rem;
+    }
+    .meet-empty h2 {
+      font-size: 1.15rem;
+      margin-bottom: 8px;
+    }
+    .meet-empty p {
+      color: var(--muted);
+      font-size: 0.88rem;
+      line-height: 1.5;
+      margin-bottom: 18px;
+    }
+    .meet-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 12px 16px;
+      background: var(--meet-bar);
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .meet-btn {
+      border: none;
+      border-radius: 999px;
+      padding: 9px 16px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: #303540;
+      color: var(--text);
+      transition: background 0.15s, transform 0.1s;
+    }
+    .meet-btn:hover { background: #3c4250; }
+    .meet-btn:active { transform: scale(0.98); }
+    .meet-btn.primary {
+      background: var(--meet-blue);
+      color: #0b141a;
+    }
+    .meet-btn.primary:hover { background: #a8c7fa; }
+    .meet-btn.danger {
+      background: var(--danger);
+      color: #fff;
+    }
+    .meet-btn.danger:hover { background: #f25c50; }
+    .meet-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .feed-pane {
+      flex: 1;
+      min-width: 300px;
+      display: flex;
+      flex-direction: column;
     }
     .controls {
       display: flex;
       flex-wrap: wrap;
       gap: 10px;
-      margin-bottom: 16px;
+      margin-bottom: 12px;
       align-items: center;
     }
     .tab-group {
@@ -99,7 +315,7 @@
       border-radius: 8px;
       cursor: pointer;
       font-weight: 600;
-      font-size: 0.88rem;
+      font-size: 0.85rem;
     }
     .tab-btn.active {
       background: var(--accent);
@@ -107,13 +323,13 @@
     }
     .search-input {
       flex: 1;
-      min-width: 200px;
+      min-width: 160px;
       background: var(--surface);
       border: 1px solid var(--border);
       color: var(--text);
       padding: 9px 14px;
       border-radius: 10px;
-      font-size: 0.92rem;
+      font-size: 0.9rem;
       outline: none;
     }
     .search-input:focus {
@@ -127,25 +343,28 @@
       border-radius: 10px;
       cursor: pointer;
       font-weight: 600;
-      font-size: 0.85rem;
+      font-size: 0.84rem;
     }
     .stats {
       display: flex;
       gap: 12px;
-      margin-bottom: 16px;
-      font-size: 0.85rem;
+      margin-bottom: 12px;
+      font-size: 0.82rem;
       color: var(--muted);
     }
     .feed {
       display: flex;
       flex-direction: column;
       gap: 10px;
+      max-height: 74vh;
+      overflow-y: auto;
+      padding-right: 4px;
     }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 12px;
-      padding: 14px 16px;
+      padding: 13px 15px;
       transition: border-color 0.2s;
     }
     .card.whatsapp {
@@ -170,17 +389,17 @@
       color: var(--blue);
     }
     .time {
-      font-size: 0.76rem;
+      font-size: 0.74rem;
       color: var(--muted);
       white-space: nowrap;
     }
     .title {
-      font-size: 1rem;
+      font-size: 0.98rem;
       font-weight: 700;
       margin-bottom: 4px;
     }
     .body {
-      font-size: 0.94rem;
+      font-size: 0.9rem;
       color: #d1d7db;
       line-height: 1.45;
       white-space: pre-wrap;
@@ -188,7 +407,7 @@
     }
     .meta {
       margin-top: 8px;
-      font-size: 0.75rem;
+      font-size: 0.74rem;
       color: var(--muted);
       display: flex;
       flex-wrap: wrap;
@@ -196,7 +415,7 @@
     }
     .empty {
       text-align: center;
-      padding: 60px 20px;
+      padding: 50px 20px;
       color: var(--muted);
       background: var(--surface);
       border: 1px dashed var(--border);
@@ -205,7 +424,18 @@
     .empty h2 {
       color: var(--text);
       margin-bottom: 8px;
-      font-size: 1.1rem;
+      font-size: 1.05rem;
+    }
+    @media (max-width: 900px) {
+      main {
+        flex-direction: column;
+      }
+      .screen-pane {
+        min-height: 380px;
+      }
+      .feed {
+        max-height: none;
+      }
     }
   </style>
 </head>
@@ -215,6 +445,19 @@
       <div class="brand">
         <h1>Notification Scraper Live</h1>
       </div>
+      <div class="view-switcher">
+        <button id="viewSplit" class="view-btn active" onclick="setViewMode('split')">
+          <span id="liveDotSplit" class="live-indicator-dot"></span>
+          Split View
+        </button>
+        <button id="viewScreen" class="view-btn" onclick="setViewMode('screen')">
+          <span id="liveDotScreen" class="live-indicator-dot"></span>
+          Screen Share
+        </button>
+        <button id="viewFeed" class="view-btn" onclick="setViewMode('feed')">
+          Notifications
+        </button>
+      </div>
       <div id="statusPill" class="status-pill offline">
         <span class="dot"></span>
         <span id="statusText">Connecting...</span>
@@ -222,38 +465,129 @@
     </div>
   </header>
 
-  <main>
-    <div class="controls">
-      <div class="tab-group">
-        <button id="tabWhatsApp" class="tab-btn active" onclick="setFilter('whatsapp')">WhatsApp</button>
-        <button id="tabAll" class="tab-btn" onclick="setFilter('all')">All Apps</button>
+  <main id="mainLayout">
+    <!-- Google Meet-style Live Screen Share Stage -->
+    <section id="screenPane" class="screen-pane">
+      <div class="meet-topbar">
+        <div class="meet-presenter-info">
+          <span id="liveBadge" class="live-badge">
+            <span class="dot"></span>
+            LIVE
+          </span>
+          <span id="presenterLabel" class="presenter-label">No one is presenting</span>
+        </div>
+        <div class="stream-meta">
+          <span id="streamResolution"></span>
+          <span id="streamTimer"></span>
+          <span id="viewerPill" class="viewer-pill">0 watching</span>
+        </div>
       </div>
-      <input
-        id="searchInput"
-        class="search-input"
-        type="text"
-        placeholder="Search sender, message, or app..."
-        oninput="renderFeed()"
-      />
-      <button class="clear-btn" onclick="clearAll()">Clear All</button>
-    </div>
 
-    <div class="stats">
-      <span id="statTotal">Total: 0</span>
-      <span id="statWa">WhatsApp: 0</span>
-      <span id="statShowing">Showing: 0</span>
-    </div>
+      <div id="meetStage" class="meet-stage">
+        <img id="remoteScreenImg" alt="Live shared screen" />
+        <video id="localPreviewVideo" autoplay muted playsinline></video>
+        <div id="meetEmpty" class="meet-empty">
+          <div class="meet-empty-icon">🖥️</div>
+          <h2>Live Screen Sharing</h2>
+          <p id="meetEmptyDesc">
+            Enable <strong>Remote Screen Standby</strong> once in the Android app, then click
+            <strong>Show Phone Screen</strong> here anytime to view your phone live.
+          </p>
+          <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+            <button id="btnPhoneEmpty" class="meet-btn primary" onclick="requestPhoneScreen()" disabled>
+              Show Phone Screen
+            </button>
+            <button class="meet-btn" onclick="startBrowserScreenShare()">
+              Present Browser
+            </button>
+          </div>
+        </div>
+      </div>
 
-    <div id="feed" class="feed"></div>
+      <div class="meet-controls">
+        <button id="btnPhoneShare" class="meet-btn primary" onclick="requestPhoneScreen()" disabled>
+          Show Phone Screen
+        </button>
+        <button id="btnPresent" class="meet-btn" onclick="startBrowserScreenShare()">
+          Present Browser
+        </button>
+        <button id="btnSnapshot" class="meet-btn" onclick="takeSnapshot()" disabled>
+          Snapshot
+        </button>
+        <button id="btnFullscreen" class="meet-btn" onclick="toggleFullscreen()">
+          Fullscreen
+        </button>
+        <button id="btnStopShare" class="meet-btn danger" onclick="stopSharing()" style="display: none;">
+          Stop presenting
+        </button>
+      </div>
+    </section>
+
+    <!-- Live Notification Feed -->
+    <section id="feedPane" class="feed-pane">
+      <div class="controls">
+        <div class="tab-group">
+          <button id="tabWhatsApp" class="tab-btn active" onclick="setFilter('whatsapp')">WhatsApp</button>
+          <button id="tabAll" class="tab-btn" onclick="setFilter('all')">All Apps</button>
+        </div>
+        <input
+          id="searchInput"
+          class="search-input"
+          type="text"
+          placeholder="Search sender, message, or app..."
+          oninput="renderFeed()"
+        />
+        <button class="clear-btn" onclick="clearAll()">Clear All</button>
+      </div>
+
+      <div class="stats">
+        <span id="statTotal">Total: 0</span>
+        <span id="statWa">WhatsApp: 0</span>
+        <span id="statShowing">Showing: 0</span>
+      </div>
+
+      <div id="feed" class="feed"></div>
+    </section>
   </main>
 
   <script>
     let allItems = [];
     let currentFilter = 'whatsapp';
+    let currentView = 'split';
+
+    // Screen sharing state
+    let screenActive = false;
+    let isLocalPresenting = false;
+    let localStream = null;
+    let localCaptureTimer = null;
+    let localCanvas = document.createElement('canvas');
+    let localCtx = localCanvas.getContext('2d');
+    let currentObjectUrl = null;
+    let timerInterval = null;
+    let shareStartedAt = null;
+    let rxFrameCount = 0;
+    let rxLastFpsTick = Date.now();
+    let rxMeasuredFps = 0;
 
     const socket = io();
     const statusPill = document.getElementById('statusPill');
     const statusText = document.getElementById('statusText');
+    const remoteScreenImg = document.getElementById('remoteScreenImg');
+    const localPreviewVideo = document.getElementById('localPreviewVideo');
+    const meetEmpty = document.getElementById('meetEmpty');
+    const liveBadge = document.getElementById('liveBadge');
+    const presenterLabel = document.getElementById('presenterLabel');
+    const streamResolution = document.getElementById('streamResolution');
+    const streamTimer = document.getElementById('streamTimer');
+    const viewerPill = document.getElementById('viewerPill');
+    const btnPresent = document.getElementById('btnPresent');
+    const btnPhoneShare = document.getElementById('btnPhoneShare');
+    const btnPhoneEmpty = document.getElementById('btnPhoneEmpty');
+    const meetEmptyDesc = document.getElementById('meetEmptyDesc');
+    const btnSnapshot = document.getElementById('btnSnapshot');
+    const btnStopShare = document.getElementById('btnStopShare');
+    let phoneStandbyAvailable = false;
+    let phoneStandbyName = '';
 
     socket.on('connect', () => {
       statusPill.classList.remove('offline');
@@ -280,6 +614,260 @@
       allItems = [];
       renderFeed();
     });
+
+    socket.on('screen_status', (status) => {
+      if (!status) return;
+      viewerPill.textContent = `${status.viewerCount || 0} watching`;
+      screenActive = Boolean(status.active);
+      phoneStandbyAvailable = Boolean(status.standbyAvailable);
+      phoneStandbyName = status.standbyDeviceName || 'Phone';
+
+      btnPhoneShare.disabled = !phoneStandbyAvailable || (screenActive && status.presenterType === 'android');
+      btnPhoneEmpty.disabled = !phoneStandbyAvailable;
+      btnPhoneShare.textContent = phoneStandbyAvailable
+        ? `Show ${phoneStandbyName}`
+        : 'Phone Offline';
+      btnPhoneEmpty.textContent = phoneStandbyAvailable
+        ? `Show ${phoneStandbyName} Screen`
+        : 'Phone Not in Standby';
+
+      document.getElementById('liveDotSplit').classList.toggle('visible', screenActive);
+      document.getElementById('liveDotScreen').classList.toggle('visible', screenActive);
+      liveBadge.classList.toggle('active', screenActive);
+
+      if (screenActive) {
+        const who = isLocalPresenting
+          ? 'You are presenting your screen'
+          : `${status.presenterName || 'Presenter'} is presenting`;
+        presenterLabel.textContent = who;
+        if (status.width && status.height) {
+          streamResolution.textContent = `${status.width}×${status.height}${rxMeasuredFps ? ` • ${rxMeasuredFps} FPS` : ''}`;
+        }
+        shareStartedAt = status.startedAt || Date.now();
+        startDurationTimer();
+        btnStopShare.style.display = 'inline-flex';
+        meetEmpty.classList.add('hidden');
+      } else {
+        resetStageUI();
+      }
+    });
+
+    socket.on('screen_error', (err) => {
+      if (err && err.message) {
+        alert(err.message);
+      }
+    });
+
+    socket.on('screen_frame', (frameData, meta) => {
+      if (isLocalPresenting) return;
+      const blob = new Blob([frameData], { type: 'image/jpeg' });
+      const nextUrl = URL.createObjectURL(blob);
+
+      remoteScreenImg.onload = () => {
+        if (currentObjectUrl) {
+          URL.revokeObjectURL(currentObjectUrl);
+        }
+        currentObjectUrl = nextUrl;
+      };
+      remoteScreenImg.src = nextUrl;
+      remoteScreenImg.classList.add('visible');
+      localPreviewVideo.classList.remove('visible');
+      meetEmpty.classList.add('hidden');
+      btnSnapshot.disabled = false;
+
+      rxFrameCount += 1;
+      const now = Date.now();
+      if (now - rxLastFpsTick >= 1000) {
+        rxMeasuredFps = Math.round((rxFrameCount * 1000) / (now - rxLastFpsTick));
+        rxFrameCount = 0;
+        rxLastFpsTick = now;
+      }
+
+      if (meta && meta.width && meta.height) {
+        streamResolution.textContent = `${meta.width}×${meta.height} • ${rxMeasuredFps || meta.fps || 0} FPS`;
+      }
+    });
+
+    socket.on('screen_stopped', () => {
+      if (isLocalPresenting) {
+        stopLocalMediaOnly();
+      }
+      resetStageUI();
+    });
+
+    function resetStageUI() {
+      screenActive = false;
+      presenterLabel.textContent = phoneStandbyAvailable
+        ? `${phoneStandbyName} is ready in standby`
+        : 'No one is presenting';
+      meetEmptyDesc.innerHTML = phoneStandbyAvailable
+        ? `<strong>${escapeHtml(phoneStandbyName)}</strong> is connected in standby! Click <strong>Show ${escapeHtml(phoneStandbyName)} Screen</strong> to view it live.`
+        : 'Enable <strong>Remote Screen Standby</strong> once in the Android app, then click <strong>Show Phone Screen</strong> here anytime to view your phone live.';
+      streamResolution.textContent = '';
+      streamTimer.textContent = '';
+      stopDurationTimer();
+      remoteScreenImg.classList.remove('visible');
+      localPreviewVideo.classList.remove('visible');
+      meetEmpty.classList.remove('hidden');
+      btnStopShare.style.display = 'none';
+      btnPresent.disabled = false;
+      btnSnapshot.disabled = true;
+      if (currentObjectUrl) {
+        URL.revokeObjectURL(currentObjectUrl);
+        currentObjectUrl = null;
+      }
+    }
+
+    function requestPhoneScreen() {
+      if (!phoneStandbyAvailable) return;
+      presenterLabel.textContent = `Starting ${phoneStandbyName}...`;
+      socket.emit('request_android_screen');
+    }
+
+    function startDurationTimer() {
+      if (timerInterval) return;
+      timerInterval = setInterval(() => {
+        if (!shareStartedAt) return;
+        const sec = Math.max(0, Math.floor((Date.now() - shareStartedAt) / 1000));
+        const m = String(Math.floor(sec / 60)).padStart(2, '0');
+        const s = String(sec % 60).padStart(2, '0');
+        streamTimer.textContent = `${m}:${s}`;
+      }, 1000);
+    }
+
+    function stopDurationTimer() {
+      if (timerInterval) {
+        clearInterval(timerInterval);
+        timerInterval = null;
+      }
+      shareStartedAt = null;
+    }
+
+    async function startBrowserScreenShare() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        alert('Screen sharing is not supported in this browser.');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: 15, max: 20 } },
+          audio: false
+        });
+        localStream = stream;
+        isLocalPresenting = true;
+        localPreviewVideo.srcObject = stream;
+        localPreviewVideo.classList.add('visible');
+        remoteScreenImg.classList.remove('visible');
+        meetEmpty.classList.add('hidden');
+        btnPresent.disabled = true;
+        btnSnapshot.disabled = false;
+        btnStopShare.style.display = 'inline-flex';
+
+        const track = stream.getVideoTracks()[0];
+        const settings = track.getSettings();
+        const label = track.label || 'Browser Screen';
+
+        socket.emit('browser_start_share', {
+          name: label.slice(0, 40),
+          width: settings.width || 1280,
+          height: settings.height || 720,
+          fps: 12
+        });
+
+        track.onended = () => {
+          stopSharing();
+        };
+
+        // Stream frames at ~12 FPS
+        localCaptureTimer = setInterval(() => {
+          if (!localStream || localPreviewVideo.readyState < 2) return;
+          const vw = localPreviewVideo.videoWidth || 1280;
+          const vh = localPreviewVideo.videoHeight || 720;
+          const maxW = 1280;
+          const scale = vw > maxW ? maxW / vw : 1;
+          const cw = Math.round(vw * scale);
+          const ch = Math.round(vh * scale);
+          if (localCanvas.width !== cw || localCanvas.height !== ch) {
+            localCanvas.width = cw;
+            localCanvas.height = ch;
+          }
+          localCtx.drawImage(localPreviewVideo, 0, 0, cw, ch);
+          localCanvas.toBlob((blob) => {
+            if (!blob || !isLocalPresenting) return;
+            blob.arrayBuffer().then((buf) => {
+              socket.emit('browser_screen_frame', buf, { width: cw, height: ch, fps: 12 });
+            });
+          }, 'image/jpeg', 0.72);
+        }, 85);
+      } catch (err) {
+        console.warn('Screen share cancelled or failed:', err);
+      }
+    }
+
+    function stopLocalMediaOnly() {
+      isLocalPresenting = false;
+      if (localCaptureTimer) {
+        clearInterval(localCaptureTimer);
+        localCaptureTimer = null;
+      }
+      if (localStream) {
+        localStream.getTracks().forEach((t) => t.stop());
+        localStream = null;
+      }
+      localPreviewVideo.srcObject = null;
+    }
+
+    function stopSharing() {
+      if (isLocalPresenting) {
+        stopLocalMediaOnly();
+      }
+      socket.emit('stop_screen_share');
+      resetStageUI();
+    }
+
+    function takeSnapshot() {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      if (isLocalPresenting && localPreviewVideo.videoWidth > 0) {
+        canvas.width = localPreviewVideo.videoWidth;
+        canvas.height = localPreviewVideo.videoHeight;
+        ctx.drawImage(localPreviewVideo, 0, 0);
+      } else if (remoteScreenImg.naturalWidth > 0) {
+        canvas.width = remoteScreenImg.naturalWidth;
+        canvas.height = remoteScreenImg.naturalHeight;
+        ctx.drawImage(remoteScreenImg, 0, 0);
+      } else {
+        return;
+      }
+      const link = document.createElement('a');
+      link.download = `screen-snapshot-${Date.now()}.png`;
+      link.href = canvas.toDataURL('image/png');
+      link.click();
+    }
+
+    function toggleFullscreen() {
+      const el = document.getElementById('screenPane');
+      if (!document.fullscreenElement) {
+        el.requestFullscreen?.();
+      } else {
+        document.exitFullscreen?.();
+      }
+    }
+
+    function setViewMode(mode) {
+      currentView = mode;
+      document.getElementById('viewSplit').classList.toggle('active', mode === 'split');
+      document.getElementById('viewScreen').classList.toggle('active', mode === 'screen');
+      document.getElementById('viewFeed').classList.toggle('active', mode === 'feed');
+
+      const screenPane = document.getElementById('screenPane');
+      const feedPane = document.getElementById('feedPane');
+      const mainLayout = document.getElementById('mainLayout');
+
+      screenPane.classList.toggle('hidden', mode === 'feed');
+      feedPane.classList.toggle('hidden', mode === 'screen');
+      mainLayout.classList.toggle('layout-feed', mode === 'feed');
+    }
 
     function setFilter(mode) {
       currentFilter = mode;

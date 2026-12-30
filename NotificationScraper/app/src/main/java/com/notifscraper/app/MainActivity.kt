@@ -1,6 +1,9 @@
 package com.notifscraper.app
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -18,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.PresentToAll
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -53,6 +57,7 @@ import com.notifscraper.app.ui.ScraperViewModel
 import com.notifscraper.app.ui.screens.AppsScreen
 import com.notifscraper.app.ui.screens.ExportScreen
 import com.notifscraper.app.ui.screens.FeedScreen
+import com.notifscraper.app.ui.screens.ScreenShareScreen
 import com.notifscraper.app.ui.screens.SettingsScreen
 import com.notifscraper.app.ui.theme.ScraperTheme
 
@@ -92,11 +97,34 @@ fun NotificationScraperApp(viewModel: ScraperViewModel = viewModel()) {
     val isConnected by viewModel.isServiceConnected.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
 
+    val isScreenStandby by viewModel.isScreenStandby.collectAsStateWithLifecycle()
+    val isScreenSharing by viewModel.isScreenSharing.collectAsStateWithLifecycle()
+    val screenConnectionState by viewModel.screenConnectionState.collectAsStateWithLifecycle()
+    val screenCurrentFps by viewModel.screenCurrentFps.collectAsStateWithLifecycle()
+    val screenResolution by viewModel.screenResolution.collectAsStateWithLifecycle()
+    val screenFramesSent by viewModel.screenFramesSent.collectAsStateWithLifecycle()
+    val screenStartedAtMs by viewModel.screenStartedAtMs.collectAsStateWithLifecycle()
+    val screenLastError by viewModel.screenLastError.collectAsStateWithLifecycle()
+    val screenShareQuality by viewModel.screenShareQuality.collectAsStateWithLifecycle()
+
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
     val postNotificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
+
+    var pendingStandbyMode by remember { androidx.compose.runtime.mutableStateOf(false) }
+
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            viewModel.startScreenShare(result.resultCode, data, standbyMode = pendingStandbyMode)
+        } else {
+            viewModel.showBanner("Screen capture permission cancelled")
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -143,6 +171,7 @@ fun NotificationScraperApp(viewModel: ScraperViewModel = viewModel()) {
                         ) {
                             Text(
                                 text = when {
+                                    isScreenSharing -> "Sharing • $totalCount"
                                     !listenerGranted -> "No Access"
                                     !isScrapingActive -> "Paused"
                                     isConnected -> "Live • $totalCount"
@@ -168,18 +197,24 @@ fun NotificationScraperApp(viewModel: ScraperViewModel = viewModel()) {
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Apps, contentDescription = "Apps") },
-                    label = { Text("Apps") }
+                    icon = { Icon(Icons.Default.PresentToAll, contentDescription = "Screen") },
+                    label = { Text("Screen") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.Download, contentDescription = "Export") },
-                    label = { Text("Export") }
+                    icon = { Icon(Icons.Default.Apps, contentDescription = "Apps") },
+                    label = { Text("Apps") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Default.Download, contentDescription = "Export") },
+                    label = { Text("Export") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = "Settings") },
                     label = { Text("Settings") }
                 )
@@ -198,20 +233,53 @@ fun NotificationScraperApp(viewModel: ScraperViewModel = viewModel()) {
                     onDeleteNotification = viewModel::deleteNotification,
                     onCopyText = viewModel::copyToClipboard
                 )
-                1 -> AppsScreen(
+                1 -> ScreenShareScreen(
+                    isStandby = isScreenStandby,
+                    isSharing = isScreenSharing,
+                    connectionState = screenConnectionState,
+                    currentFps = screenCurrentFps,
+                    resolutionText = screenResolution,
+                    framesSent = screenFramesSent,
+                    startedAtMs = screenStartedAtMs,
+                    lastError = screenLastError,
+                    quality = screenShareQuality,
+                    serverUrl = webhookUrl,
+                    onServerUrlChange = viewModel::setWebhookUrl,
+                    onQualityChange = viewModel::setScreenShareQuality,
+                    onEnableStandbyClick = {
+                        if (webhookUrl.isBlank()) {
+                            viewModel.showBanner("Enter your Dashboard Server URL first")
+                        } else {
+                            pendingStandbyMode = true
+                            val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                            screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
+                        }
+                    },
+                    onStartShareClick = {
+                        if (webhookUrl.isBlank()) {
+                            viewModel.showBanner("Enter your Dashboard Server URL first")
+                        } else {
+                            pendingStandbyMode = false
+                            val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                            screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
+                        }
+                    },
+                    onStopShareClick = viewModel::stopScreenShare
+                )
+                2 -> AppsScreen(
                     appSummaries = appSummaries,
                     blockedPackages = blockedPackages,
                     onTogglePackageBlocked = viewModel::togglePackageBlocked,
                     onDeletePackageHistory = viewModel::deletePackageHistory
                 )
-                2 -> ExportScreen(
+                3 -> ExportScreen(
                     totalCount = totalCount,
                     onExport = viewModel::exportAndShare,
                     onCopyJson = viewModel::copyAllAsJson,
                     onSendTestNotification = viewModel::sendTestNotification,
                     onClearAll = viewModel::clearAll
                 )
-                3 -> SettingsScreen(
+                4 -> SettingsScreen(
                     listenerPermissionGranted = listenerGranted,
                     isServiceConnected = isConnected,
                     isScrapingActive = isScrapingActive,

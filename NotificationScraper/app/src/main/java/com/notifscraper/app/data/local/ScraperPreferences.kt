@@ -39,6 +39,10 @@ class ScraperPreferences(context: Context) {
         get() = prefs.getStringSet(KEY_BLOCKED_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit().putStringSet(KEY_BLOCKED_PACKAGES, value).apply()
 
+    var screenShareQuality: String
+        get() = prefs.getString(KEY_SCREEN_QUALITY, "MEDIUM") ?: "MEDIUM"
+        set(value) = prefs.edit().putString(KEY_SCREEN_QUALITY, value).apply()
+
     fun togglePackageBlocked(packageName: String): Set<String> {
         val updated = blockedPackages.toMutableSet()
         if (!updated.add(packageName)) {
@@ -57,5 +61,6 @@ class ScraperPreferences(context: Context) {
         private const val KEY_WEBHOOK_ENABLED = "webhook_enabled"
         private const val KEY_WEBHOOK_URL = "webhook_url"
         private const val KEY_BLOCKED_PACKAGES = "blocked_packages"
+        private const val KEY_SCREEN_QUALITY = "screen_share_quality"
     }
 }

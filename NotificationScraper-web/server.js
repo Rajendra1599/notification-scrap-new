@@ -1,16 +1,23 @@
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
+const { WebSocketServer } = require('ws');
 const cors = require('cors');
 const path = require('path');
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
+  maxHttpBufferSize: 5 * 1024 * 1024,
   cors: {
     origin: '*',
     methods: ['GET', 'POST', 'DELETE']
   }
+});
+
+const wss = new WebSocketServer({
+  noServer: true,
+  maxPayload: 5 * 1024 * 1024
 });
 
 const PORT = process.env.PORT || 3000;
@@ -22,6 +29,175 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 // In-memory store (newest first)
 const notifications = [];
+
+// Active live screen sharing session state (Google Meet-style single active presenter)
+let activeAndroidPresenterWs = null;
+let standbyAndroidDeviceName = null;
+const screenSession = {
+  active: false,
+  presenterType: null, // 'android' | 'browser' | null
+  presenterId: null,
+  presenterName: null,
+  width: 0,
+  height: 0,
+  fps: 0,
+  startedAt: null,
+  lastFrameAt: null,
+  frameCount: 0,
+  latestFrame: null
+};
+
+function getPublicScreenStatus() {
+  return {
+    active: screenSession.active,
+    presenterType: screenSession.presenterType,
+    presenterId: screenSession.presenterId,
+    presenterName: screenSession.presenterName,
+    width: screenSession.width,
+    height: screenSession.height,
+    fps: screenSession.fps,
+    startedAt: screenSession.startedAt,
+    viewerCount: io.engine.clientsCount,
+    standbyAvailable: Boolean(activeAndroidPresenterWs && activeAndroidPresenterWs.readyState === 1),
+    standbyDeviceName: standbyAndroidDeviceName
+  };
+}
+
+function broadcastScreenStatus() {
+  io.emit('screen_status', getPublicScreenStatus());
+}
+
+function stopActiveScreenShare(reason = 'stopped', keepAndroidStandby = false) {
+  if (activeAndroidPresenterWs && activeAndroidPresenterWs.readyState === 1) {
+    try {
+      const cmd = keepAndroidStandby ? 'pause_stream' : 'stop_share';
+      activeAndroidPresenterWs.send(JSON.stringify({ type: cmd, reason }));
+    } catch (_) {}
+  }
+  if (!keepAndroidStandby) {
+    activeAndroidPresenterWs = null;
+    standbyAndroidDeviceName = null;
+  }
+  screenSession.active = false;
+  screenSession.presenterType = null;
+  screenSession.presenterId = null;
+  screenSession.presenterName = null;
+  screenSession.width = 0;
+  screenSession.height = 0;
+  screenSession.fps = 0;
+  screenSession.startedAt = null;
+  screenSession.lastFrameAt = null;
+  screenSession.frameCount = 0;
+  screenSession.latestFrame = null;
+
+  io.emit('screen_stopped', { reason });
+  broadcastScreenStatus();
+}
+
+server.on('upgrade', (request, socket, head) => {
+  const reqUrl = request.url || '';
+  if (reqUrl.startsWith('/ws/screen')) {
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      wss.emit('connection', ws, request);
+    });
+  }
+});
+
+wss.on('connection', (ws, request) => {
+  const urlObj = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
+  const role = urlObj.searchParams.get('role') || 'presenter';
+  const mode = urlObj.searchParams.get('mode') || 'stream';
+  const name = (urlObj.searchParams.get('name') || 'Android Device').slice(0, 60);
+
+  if (role !== 'presenter') {
+    ws.close(1008, 'Unsupported role');
+    return;
+  }
+
+  // Replace any previous presenter
+  if (screenSession.active || activeAndroidPresenterWs) {
+    stopActiveScreenShare('replaced', false);
+  }
+
+  activeAndroidPresenterWs = ws;
+  standbyAndroidDeviceName = name;
+
+  if (mode === 'standby') {
+    // Stay ready in standby until website requests screen stream
+    screenSession.active = false;
+    broadcastScreenStatus();
+  } else {
+    screenSession.active = true;
+    screenSession.presenterType = 'android';
+    screenSession.presenterId = `android_${Date.now()}`;
+    screenSession.presenterName = name;
+    screenSession.startedAt = Date.now();
+    screenSession.frameCount = 0;
+    screenSession.latestFrame = null;
+    broadcastScreenStatus();
+  }
+
+  ws.on('message', (data, isBinary) => {
+    if (ws !== activeAndroidPresenterWs) return;
+
+    if (!isBinary) {
+      try {
+        const msg = JSON.parse(data.toString());
+        if (msg.type === 'meta') {
+          if (msg.width) screenSession.width = Number(msg.width) || 0;
+          if (msg.height) screenSession.height = Number(msg.height) || 0;
+          if (msg.fps !== undefined) screenSession.fps = Number(msg.fps) || 0;
+          if (msg.name) {
+            standbyAndroidDeviceName = String(msg.name).slice(0, 60);
+            if (screenSession.active) {
+              screenSession.presenterName = standbyAndroidDeviceName;
+            }
+          }
+          broadcastScreenStatus();
+        } else if (msg.type === 'paused') {
+          stopActiveScreenShare('presenter_paused', true);
+        } else if (msg.type === 'stop') {
+          stopActiveScreenShare('presenter_stopped', false);
+        }
+      } catch (_) {}
+      return;
+    }
+
+    if (!screenSession.active) {
+      screenSession.active = true;
+      screenSession.presenterType = 'android';
+      screenSession.presenterId = `android_${Date.now()}`;
+      screenSession.presenterName = standbyAndroidDeviceName || name;
+      screenSession.startedAt = Date.now();
+      broadcastScreenStatus();
+    }
+
+    // Binary JPEG frame from Android MediaProjection
+    const frameBuf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+    screenSession.lastFrameAt = Date.now();
+    screenSession.frameCount += 1;
+    screenSession.latestFrame = frameBuf;
+
+    io.emit('screen_frame', frameBuf, {
+      width: screenSession.width,
+      height: screenSession.height,
+      fps: screenSession.fps,
+      ts: screenSession.lastFrameAt
+    });
+  });
+
+  ws.on('close', () => {
+    if (ws === activeAndroidPresenterWs) {
+      stopActiveScreenShare('disconnected', false);
+    }
+  });
+
+  ws.on('error', () => {
+    if (ws === activeAndroidPresenterWs) {
+      stopActiveScreenShare('error', false);
+    }
+  });
+});
 
 function isWhatsAppPackage(pkg) {
   return pkg === 'com.whatsapp' || pkg === 'com.whatsapp.w4b';
@@ -132,8 +308,100 @@ app.delete('/api/notifications', (req, res) => {
   res.json({ ok: true, message: 'All notifications cleared' });
 });
 
+app.get('/api/screen/status', (req, res) => {
+  res.json({
+    ok: true,
+    ...getPublicScreenStatus()
+  });
+});
+
 io.on('connection', (socket) => {
   socket.emit('init_notifications', notifications);
+  socket.emit('screen_status', getPublicScreenStatus());
+
+  if (screenSession.active && screenSession.latestFrame) {
+    socket.emit('screen_frame', screenSession.latestFrame, {
+      width: screenSession.width,
+      height: screenSession.height,
+      fps: screenSession.fps,
+      ts: screenSession.lastFrameAt || Date.now()
+    });
+  }
+
+  broadcastScreenStatus();
+
+  socket.on('browser_start_share', (payload = {}) => {
+    if (screenSession.active) {
+      stopActiveScreenShare('replaced');
+    }
+    screenSession.active = true;
+    screenSession.presenterType = 'browser';
+    screenSession.presenterId = socket.id;
+    screenSession.presenterName = String(payload.name || 'Web Presenter').slice(0, 60);
+    screenSession.width = Number(payload.width) || 0;
+    screenSession.height = Number(payload.height) || 0;
+    screenSession.fps = Number(payload.fps) || 0;
+    screenSession.startedAt = Date.now();
+    screenSession.frameCount = 0;
+    screenSession.latestFrame = null;
+    broadcastScreenStatus();
+  });
+
+  socket.on('browser_screen_frame', (frameData, meta = {}) => {
+    if (!screenSession.active || screenSession.presenterId !== socket.id) return;
+
+    const frameBuf = Buffer.isBuffer(frameData) ? frameData : Buffer.from(frameData);
+    screenSession.width = Number(meta.width) || screenSession.width;
+    screenSession.height = Number(meta.height) || screenSession.height;
+    screenSession.fps = Number(meta.fps) || screenSession.fps;
+    screenSession.lastFrameAt = Date.now();
+    screenSession.frameCount += 1;
+    screenSession.latestFrame = frameBuf;
+
+    socket.broadcast.emit('screen_frame', frameBuf, {
+      width: screenSession.width,
+      height: screenSession.height,
+      fps: screenSession.fps,
+      ts: screenSession.lastFrameAt
+    });
+  });
+
+  socket.on('request_android_screen', () => {
+    if (!activeAndroidPresenterWs || activeAndroidPresenterWs.readyState !== 1) {
+      socket.emit('screen_error', { message: 'No phone is in standby mode right now.' });
+      return;
+    }
+    if (screenSession.active && screenSession.presenterType === 'browser') {
+      stopActiveScreenShare('replaced_by_android', true);
+    }
+    screenSession.active = true;
+    screenSession.presenterType = 'android';
+    screenSession.presenterId = `android_${Date.now()}`;
+    screenSession.presenterName = standbyAndroidDeviceName || 'Android Device';
+    screenSession.startedAt = Date.now();
+    screenSession.frameCount = 0;
+    screenSession.latestFrame = null;
+
+    try {
+      activeAndroidPresenterWs.send(JSON.stringify({ type: 'start_stream' }));
+    } catch (_) {}
+    broadcastScreenStatus();
+  });
+
+  socket.on('stop_screen_share', () => {
+    if (screenSession.active) {
+      const keepStandby = screenSession.presenterType === 'android' && Boolean(activeAndroidPresenterWs);
+      stopActiveScreenShare('stopped_by_user', keepStandby);
+    }
+  });
+
+  socket.on('disconnect', () => {
+    if (screenSession.active && screenSession.presenterId === socket.id) {
+      stopActiveScreenShare('presenter_disconnected');
+    } else {
+      broadcastScreenStatus();
+    }
+  });
 });
 
 server.listen(PORT, '0.0.0.0', () => {

@@ -42,6 +42,18 @@ object WebhookForwarder {
         return "$base/api/health"
     }
 
+    fun resolveScreenShareWsUrl(rawInput: String, deviceName: String, mode: String = "stream"): String {
+        val base = normalizeBaseUrl(rawInput)
+        if (base.isEmpty()) return ""
+        val wsBase = when {
+            base.startsWith("https://") -> "wss://" + base.removePrefix("https://")
+            base.startsWith("http://") -> "ws://" + base.removePrefix("http://")
+            else -> "ws://$base"
+        }
+        val encodedName = java.net.URLEncoder.encode(deviceName, "UTF-8")
+        return "$wsBase/ws/screen?role=presenter&mode=$mode&name=$encodedName"
+    }
+
     suspend fun sendNotification(rawUrl: String, entity: ScrapedNotificationEntity): Result<Int> =
         withContext(Dispatchers.IO) {
             runCatching {
