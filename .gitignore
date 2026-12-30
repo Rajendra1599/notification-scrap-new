@@ -1,0 +1,14 @@
+# Cloned reference repo
+Notification-mirror/
+
+# Android / Gradle build artifacts & local config
+NotificationScraper/.gradle/
+NotificationScraper/build/
+NotificationScraper/app/build/
+NotificationScraper/local.properties
+*.iml
+.idea/
+
+# Node.js dependencies
+NotificationScraper-web/node_modules/
+NotificationScraper-web/.env
